@@ -20,6 +20,7 @@ import { UsersService } from '@/users/users.service';
 import { Serialize } from '@/common/interceptors/serialize.interceptor';
 import { User } from '@/users/entities/user.entity';
 import { AuthResponse } from '@/auth/interfaces/auth-response.interface';
+import { Throttle } from '@nestjs/throttler';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -30,6 +31,9 @@ export class AuthController {
   ) {}
 
   // Public routes - no authentication required
+  // Stricter rate limit: these are the brute-force / CPU-amplification surface
+  // (bcrypt hashing per attempt). Global baseline is 100 req/min per IP.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Public()
   @Post('register')
   @ApiOperation({ summary: 'Register a new user' })
@@ -44,6 +48,7 @@ export class AuthController {
     return this.authService.register(createUserDto);
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Public()
   @Post('login')
   @ApiOperation({ summary: 'Login user' })

@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 
 import { envValidationSchema } from '@/config/env.validation';
 import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
@@ -18,6 +19,11 @@ import { TimeEntriesModule } from '@/time-entries/time-entries.module';
       // Official recommended pattern: Standard Schema (Zod) via validationSchema
       validationSchema: envValidationSchema,
     }),
+
+    // Baseline rate limit: 100 requests/minute per IP on every route.
+    // Stricter per-route limits are applied with @Throttle on the auth
+    // controller (brute-force surface).
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
 
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
@@ -69,6 +75,9 @@ import { TimeEntriesModule } from '@/time-entries/time-entries.module';
     // Global catch-all exception filter (docs-recommended DI-friendly
     // registration; also applied in e2e tests that boot AppModule directly).
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    // Rate limiting. Registered in AppModule AFTER the imported modules, so
+    // the guard order is JwtAuthGuard -> RolesGuard -> ThrottlerGuard.
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
   ],
 })
 export class AppModule {}
