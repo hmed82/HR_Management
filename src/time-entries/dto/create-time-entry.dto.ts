@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsNotEmpty,
-  IsNumber,
+  IsInt,
   IsDateString,
   IsString,
   IsOptional,
@@ -11,7 +11,7 @@ import {
 export class CreateTimeEntryDto {
   @ApiProperty({ description: 'Employee ID', example: 1 })
   @IsNotEmpty()
-  @IsNumber()
+  @IsInt()
   employeeId: number;
 
   @ApiProperty({ description: 'Date of entry', example: '2025-10-15' })

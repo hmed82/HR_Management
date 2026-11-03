@@ -7,13 +7,11 @@ import {
   Body,
   Param,
   ParseIntPipe,
+  ParseArrayPipe,
   UseInterceptors,
   UploadedFile,
   HttpCode,
   HttpStatus,
-  ParseFilePipe,
-  MaxFileSizeValidator,
-  FileTypeValidator,
   Res,
   BadRequestException,
   Query,
@@ -48,6 +46,7 @@ import { Roles } from '@/auth/decorators/roles.decorator';
 import { UserRole } from '@/users/enums/user-role.enum';
 import { Serialize } from '@/common/interceptors/serialize.interceptor';
 import { TimeEntryStatus } from '@/time-entries/enum/time-entry-status.enum';
+import { ConfigService } from '@nestjs/config';
 
 @ApiTags('Time Entries')
 @ApiBearerAuth()
@@ -56,7 +55,25 @@ export class TimeEntriesController {
   constructor(
     private readonly timeEntriesService: TimeEntriesService,
     private readonly excelParserService: ExcelParserService,
+    private readonly configService: ConfigService,
   ) {}
+
+  private get maxFileSize(): number {
+    return this.configService.get<number>('MAX_FILE_SIZE') ?? 10485760;
+  }
+
+  private get allowedMimeTypes(): string[] {
+    return (
+      this.configService
+        .get<string>('ALLOWED_MIME_TYPES')
+        ?.split(',')
+        .map((type) => type.trim())
+        .filter(Boolean) ?? [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-excel',
+      ]
+    );
+  }
 
   @ApiOperation({ summary: 'Create a time entry (Admin only)' })
   @ApiCreatedResponse({
@@ -118,9 +135,11 @@ export class TimeEntriesController {
     },
   })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
+  @ApiForbiddenResponse({ description: 'Admin access required' })
+  @Roles(UserRole.ADMIN)
   @Get('export/template')
-  downloadTemplate(@Res() res: Response) {
-    const buffer = this.excelParserService.generateTemplate();
+  async downloadTemplate(@Res() res: Response) {
+    const buffer = await this.excelParserService.generateTemplate();
 
     const filename = `time-entries-template-${new Date().toISOString().split('T')[0]}.xlsx`;
     // YYYY-MM-DD split because ':' is not allowed in filenames on Windows the original name was gonna be like this:
@@ -173,6 +192,9 @@ export class TimeEntriesController {
     const dateRegex = /^\d{4}-\d{2}-\d{2}$/; // YYYY-MM-DD format
     if (!dateRegex.test(startDate) || !dateRegex.test(endDate)) {
       throw new BadRequestException('Invalid date format. Expected YYYY-MM-DD');
+    }
+    if (new Date(endDate) < new Date(startDate)) {
+      throw new BadRequestException('endDate must be on or after startDate');
     }
 
     return this.timeEntriesService.findByDateRange(startDate, endDate, query);
@@ -243,26 +265,25 @@ export class TimeEntriesController {
   @ApiForbiddenResponse({ description: 'Admin access required' })
   @Roles(UserRole.ADMIN)
   @Post('import/excel')
-  //TODO:
-  //Refactor this once i test it to make it follow proper structure and make it use .env variables for file size and types
   @UseInterceptors(FileInterceptor('file'))
-  async importFromExcel(
-    @UploadedFile(
-      new ParseFilePipe({
-        validators: [
-          new MaxFileSizeValidator({ maxSize: 10 * 1024 * 1024 }), // 10MB max
-          new FileTypeValidator({
-            fileType:
-              /(application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel)/,
-          }),
-        ],
-        fileIsRequired: true,
-      }),
-    )
-    file: Express.Multer.File,
-  ) {
+  async importFromExcel(@UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
+    }
+
+    // Limits are taken from env (MAX_FILE_SIZE / ALLOWED_MIME_TYPES)
+    if (file.size > this.maxFileSize) {
+      throw new BadRequestException(
+        `File too large. Maximum size is ${Math.floor(this.maxFileSize / 1024 / 1024)}MB`,
+      );
+    }
+    // Some clients send application/octet-stream for spreadsheet files,
+    // so fall back to the file extension when the MIME type is not listed.
+    const extOk = /\.(xlsx|xls)$/i.test(file.originalname);
+    if (!this.allowedMimeTypes.includes(file.mimetype) && !extOk) {
+      throw new BadRequestException(
+        `Invalid file type "${file.mimetype}". Allowed: ${this.allowedMimeTypes.join(', ')}`,
+      );
     }
 
     // Parse the Excel file
@@ -362,13 +383,6 @@ export class TimeEntriesController {
   @ApiNotFoundResponse({ description: 'Time entry not found' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @ApiForbiddenResponse({ description: 'Admin access required' })
-  @Roles(UserRole.ADMIN)
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @Delete(':id')
-  async delete(@Param('id', ParseIntPipe) id: number): Promise<void> {
-    await this.timeEntriesService.delete(id);
-  }
-
   @ApiOperation({
     summary: 'Bulk delete time entries (Admin only)',
     description: 'Delete multiple time entries by their IDs',
@@ -407,11 +421,20 @@ export class TimeEntriesController {
   @Roles(UserRole.ADMIN)
   @Delete('bulk')
   @HttpCode(HttpStatus.OK)
-  async bulkDelete(@Body('ids') ids: number[]) {
-    if (!Array.isArray(ids) || ids.length === 0) {
+  async bulkDelete(
+    @Body('ids', new ParseArrayPipe({ items: Number }))
+    ids: number[],
+  ) {
+    if (ids.length === 0) {
       throw new BadRequestException('ids must be a non-empty array');
     }
-
     return await this.timeEntriesService.bulkDelete(ids);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Delete(':id')
+  async delete(@Param('id', ParseIntPipe) id: number): Promise<void> {
+    await this.timeEntriesService.delete(id);
   }
 }

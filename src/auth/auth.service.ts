@@ -5,6 +5,7 @@ import { LoginDto } from './dto/login.dto';
 import { HashUtil } from '../common/utils/hash.util';
 import { CreateUserDto } from '../users/dto/create-user.dto';
 import { User } from '@/users/entities/user.entity';
+import { UserRole } from '@/users/enums/user-role.enum';
 import { AuthResponse } from '@/auth/interfaces/auth-response.interface';
 
 @Injectable()
@@ -16,7 +17,13 @@ export class AuthService {
   ) {}
 
   async register(createUserDto: CreateUserDto): Promise<AuthResponse> {
-    const user = await this.usersService.create(createUserDto);
+    const userDto = { ...createUserDto };
+    delete userDto.role;
+    delete userDto.isActive;
+    const user = await this.usersService.create({
+      ...userDto,
+      role: UserRole.USER,
+    });
     return this.generateToken(user);
   }
 

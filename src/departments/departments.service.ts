@@ -9,6 +9,8 @@ import { UpdateDepartmentDto } from '@/departments/dto/update-department.dto';
 import { Department } from '@/departments/entities/department.entity';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { uniqueViolationToConflict } from '@/common/utils/db-errors.util';
+import { Employee } from '@/employees/entities/employee.entity';
 import {
   PaginateQuery,
   paginate,
@@ -21,6 +23,8 @@ export class DepartmentsService {
   constructor(
     @InjectRepository(Department)
     private readonly departmentsRepo: Repository<Department>,
+    @InjectRepository(Employee)
+    private readonly employeesRepo: Repository<Employee>,
   ) {}
 
   async create(createDepartmentDto: CreateDepartmentDto): Promise<Department> {
@@ -34,7 +38,17 @@ export class DepartmentsService {
     }
 
     const department = this.departmentsRepo.create({ name, description });
-    return await this.departmentsRepo.save(department);
+    try {
+      return await this.departmentsRepo.save(department);
+    } catch (error) {
+      // A soft-deleted department still reserves the unique name
+      throw (
+        uniqueViolationToConflict(
+          error,
+          'Department name already exists (note: name is also reserved by soft-deleted departments)',
+        ) ?? error
+      );
+    }
   }
 
   async findAll(query: PaginateQuery): Promise<Paginated<Department>> {
@@ -87,21 +101,35 @@ export class DepartmentsService {
     }
 
     Object.assign(department, updateDepartmentDto);
-    return this.departmentsRepo.save(department);
+    try {
+      return await this.departmentsRepo.save(department);
+    } catch (error) {
+      throw (
+        uniqueViolationToConflict(
+          error,
+          `Department with name "${department.name}" already exists`,
+        ) ?? error
+      );
+    }
   }
 
   async remove(id: number): Promise<void> {
     const department = await this.findById(id);
 
-    // Check if department has employees linked to it
-    const deptWithEmployees = await this.findOneWithEmployees(id);
-    if (deptWithEmployees.employees && deptWithEmployees.employees.length > 0) {
+    // Block when live (non-soft-deleted) employees are still assigned
+    const assigned = await this.employeesRepo
+      .createQueryBuilder('employee')
+      .where('employee.departmentId = :id', { id })
+      .andWhere('employee.deletedAt IS NULL')
+      .getCount();
+
+    if (assigned > 0) {
       throw new BadRequestException(
-        `Cannot delete department. ${deptWithEmployees.employees.length} employee(s) are assigned to this department. Please reassign or remove them first.`,
+        `Cannot delete department. ${assigned} employee(s) are assigned to this department. Please reassign or remove them first.`,
       );
     }
 
-    await this.departmentsRepo.remove(department);
+    await this.departmentsRepo.softRemove(department);
   }
 
   async findOneWithEmployees(id: number): Promise<Department> {
@@ -135,13 +163,12 @@ export class DepartmentsService {
   async findAllWithEmployeeCount(
     query: PaginateQuery,
   ): Promise<Paginated<Department>> {
-    // Create query builder with employee count
-    const queryBuilder = this.departmentsRepo
-      .createQueryBuilder('dept')
-      .loadRelationCountAndMap('dept.employeeCount', 'dept.employees');
+    // Paginate departments first, then attach live employee counts computed
+    // with an explicit non-soft-deleted filter (loadRelationCountAndMap does
+    // not reliably exclude soft-deleted related rows across drivers).
+    const queryBuilder = this.departmentsRepo.createQueryBuilder('dept');
 
-    // Use paginate with the custom query builder
-    return paginate(query, queryBuilder, {
+    const result = await paginate(query, queryBuilder, {
       sortableColumns: ['id', 'name', 'createdAt', 'updatedAt'],
       searchableColumns: ['name', 'description'],
       filterableColumns: {
@@ -151,5 +178,32 @@ export class DepartmentsService {
       defaultLimit: 10,
       maxLimit: 100,
     });
+
+    const counts = await this.employeesRepo
+      .createQueryBuilder('employee')
+      .select('employee.departmentId', 'departmentId')
+      .addSelect('COUNT(employee.id)', 'count')
+      .where('employee.deletedAt IS NULL')
+      .andWhere('employee.departmentId IS NOT NULL')
+      .groupBy('employee.departmentId')
+      .getRawMany();
+
+    const countByDepartment = new Map<number, number>();
+    for (const c of counts as Array<{
+      departmentId: string | number | null;
+      count: string | number | null;
+    }>) {
+      countByDepartment.set(
+        Number(c.departmentId),
+        parseInt(String(c.count), 10) || 0,
+      );
+    }
+
+    const rows = result.data as Array<Department & { employeeCount?: number }>;
+    for (const department of rows) {
+      department.employeeCount = countByDepartment.get(department.id) ?? 0;
+    }
+
+    return result;
   }
 }

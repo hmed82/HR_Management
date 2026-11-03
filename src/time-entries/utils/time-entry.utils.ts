@@ -3,7 +3,7 @@ import { TimeEntryStatus } from '@/time-entries/enum/time-entry-status.enum';
 // Determine status based on presence of clockIn & clockOut.
 // COMPLETE when both exist and non-empty;
 // INCOMPLETE when either is missing or empty.
-// INVALID when clockOut is earlier than or equal to clockIn or not a valid date.
+// INVALID when clockOut is earlier than or equal to clockIn.
 export function determineStatusFromClocks(
   clockIn?: string | null,
   clockOut?: string | null,
@@ -15,14 +15,21 @@ export function determineStatusFromClocks(
     return TimeEntryStatus.INCOMPLETE;
   }
 
-  const inTime = new Date(clockIn);
-  const outTime = new Date(clockOut);
+  const toSeconds = (time: string): number | null => {
+    const match = time.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return null;
+    const [, h, m, s] = match;
+    const hours = Number(h);
+    const minutes = Number(m);
+    const seconds = Number(s ?? '0');
+    if (hours > 23 || minutes > 59 || seconds > 59) return null;
+    return hours * 3600 + minutes * 60 + seconds;
+  };
 
-  if (
-    isNaN(inTime.getTime()) ||
-    isNaN(outTime.getTime()) ||
-    outTime <= inTime
-  ) {
+  const inSeconds = toSeconds(clockIn);
+  const outSeconds = toSeconds(clockOut);
+
+  if (inSeconds === null || outSeconds === null || outSeconds <= inSeconds) {
     return TimeEntryStatus.INVALID;
   }
 

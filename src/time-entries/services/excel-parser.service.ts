@@ -1,7 +1,6 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { CreateTimeEntryDto } from '@/time-entries/dto/create-time-entry.dto';
-import { ParsedTimeEntry } from '@/time-entries/interfaces/parsed-time-entry.interface';
 
 @Injectable()
 export class ExcelParserService {
@@ -16,23 +15,35 @@ export class ExcelParserService {
   async parseExcelFile(buffer: Buffer): Promise<CreateTimeEntryDto[]> {
     try {
       // Read the workbook from buffer
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const workbook = new ExcelJS.Workbook();
+
+      try {
+        await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+      } catch {
+        throw new BadRequestException('Not a valid Excel (.xlsx) file');
+      }
 
       // Get the first sheet
-      const sheetName = workbook.SheetNames[0];
-      if (!sheetName) {
+      const worksheet = workbook.worksheets[0];
+      if (!worksheet) {
         throw new BadRequestException('Excel file is empty or has no sheets');
       }
 
-      const worksheet = workbook.Sheets[sheetName];
+      const rawData: Array<Record<string, unknown>> = [];
+      const headerRow = worksheet.getRow(1);
+      const headers = headerRow.values as (string | null | undefined)[];
 
-      // Convert sheet to JSON
-      const rawData: any[] = XLSX.utils.sheet_to_json(worksheet, {
-        raw: false, // Keep values as strings for better control
-        defval: null, // Default value for empty cells
+      worksheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return; // skip header
+        const rowObj: Record<string, unknown> = {};
+        headers.forEach((h, cellIndex) => {
+          if (!h) return;
+          rowObj[String(h)] = row.getCell(cellIndex).value;
+        });
+        rawData.push(rowObj);
       });
 
-      if (!rawData || rawData.length === 0) {
+      if (rawData.length === 0) {
         throw new BadRequestException('Excel file contains no data rows');
       }
 
@@ -47,10 +58,12 @@ export class ExcelParserService {
         const rowNumber = i + 2; // +2 because Excel rows start at 1 and we have a header
 
         try {
-          const entry = this.parseRow(row, rowNumber);
+          const entry = this.parseRow(row);
           timeEntries.push(entry);
         } catch (error) {
-          errors.push(`Row ${rowNumber}: ${error.message}`);
+          const message =
+            error instanceof Error ? error.message : String(error);
+          errors.push(`Row ${rowNumber}: ${message}`);
         }
       }
 
@@ -68,17 +81,19 @@ export class ExcelParserService {
       if (error instanceof BadRequestException) {
         throw error;
       }
-      this.logger.error('Failed to parse Excel file', error.stack);
-      throw new BadRequestException(
-        `Failed to parse Excel file: ${error.message}`,
+      this.logger.error(
+        'Failed to parse Excel file',
+        error instanceof Error ? error.stack : undefined,
       );
+      const message = error instanceof Error ? error.message : String(error);
+      throw new BadRequestException(`Failed to parse Excel file: ${message}`);
     }
   }
 
   /**
    * Parse a single row from the Excel file
    */
-  private parseRow(row: any, rowNumber: number): CreateTimeEntryDto {
+  private parseRow(row: Record<string, unknown>): CreateTimeEntryDto {
     // Support multiple column name variations (case-insensitive)
     const employeeId = this.extractValue(row, [
       'Employee ID',
@@ -142,11 +157,26 @@ export class ExcelParserService {
   /**
    * Extract value from row using multiple possible column names
    */
-  private extractValue(row: any, possibleNames: string[]): string | null {
+  private extractValue(
+    row: Record<string, unknown>,
+    possibleNames: string[],
+  ): string | null {
+    // Convert a cell value (string | number | Date | etc.) to its string form
+    const asText = (value: unknown): string | null => {
+      if (value === undefined || value === null) return null;
+      if (typeof value === 'string')
+        return value.trim() === '' ? null : value.trim();
+      if (typeof value === 'number') return String(value);
+      if (typeof value === 'boolean') return String(value);
+      if (value instanceof Date) return value.toISOString();
+      return null;
+    };
+
     for (const name of possibleNames) {
       // Try exact match
-      if (row[name] !== undefined && row[name] !== null && row[name] !== '') {
-        return String(row[name]).trim();
+      const exact = asText(row[name]);
+      if (exact !== null) {
+        return exact;
       }
 
       // Try case-insensitive match
@@ -154,13 +184,11 @@ export class ExcelParserService {
       const matchingKey = keys.find(
         (key) => key.toLowerCase() === name.toLowerCase(),
       );
-      if (
-        matchingKey &&
-        row[matchingKey] !== undefined &&
-        row[matchingKey] !== null &&
-        row[matchingKey] !== ''
-      ) {
-        return String(row[matchingKey]).trim();
+      if (matchingKey) {
+        const matched = asText(row[matchingKey]);
+        if (matched !== null) {
+          return matched;
+        }
       }
     }
     return null;
@@ -262,28 +290,25 @@ export class ExcelParserService {
   /**
    * Generate a template Excel file for HR to fill
    */
-  generateTemplate(): Buffer {
-    const data = [
-      {
-        'Employee ID': 1,
-        Date: '2025-11-06',
-        'Clock In': '09:00:00',
-        'Clock Out': '17:30:00',
-      },
+  async generateTemplate(): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet('Attendance');
+
+    worksheet.columns = [
+      { header: 'Employee ID', key: 'employeeId', width: 12 },
+      { header: 'Date', key: 'date', width: 12 },
+      { header: 'Clock In', key: 'clockIn', width: 10 },
+      { header: 'Clock Out', key: 'clockOut', width: 10 },
     ];
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
+    worksheet.addRow({
+      employeeId: 1,
+      date: '2025-11-06',
+      clockIn: '09:00:00',
+      clockOut: '17:30:00',
+    });
 
-    // Set column widths
-    worksheet['!cols'] = [
-      { wch: 12 }, // Employee ID
-      { wch: 12 }, // Date
-      { wch: 10 }, // Clock In
-      { wch: 10 }, // Clock Out
-    ];
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Attendance');
-    return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const data = await workbook.xlsx.writeBuffer();
+    return Buffer.from(data as ArrayBuffer);
   }
 }

@@ -6,11 +6,18 @@ import {
   JoinColumn,
   CreateDateColumn,
   UpdateDateColumn,
+  DeleteDateColumn,
+  Index,
 } from 'typeorm';
 import { Employee } from '@/employees/entities/employee.entity';
 import { TimeEntryStatus } from '@/time-entries/enum/time-entry-status.enum';
 
 @Entity('time_entries')
+// Non-unique composite index backing (employeeId, date) lookups. Uniqueness
+// for live rows is enforced in the service (409 on duplicate) — a hard DB
+// unique index would also cover soft-deleted rows and block re-creating an
+// entry for a day whose entry was deleted.
+@Index('IDX_time_entries_employeeId_date', ['employeeId', 'date'])
 export class TimeEntry {
   @PrimaryGeneratedColumn()
   id: number;
@@ -45,21 +52,12 @@ export class TimeEntry {
   })
   status: TimeEntryStatus;
 
-  // ********************* for prod when i switch back to mysql or postgres *********************
-  // @CreateDateColumn({ type: 'timestamp' })
-  // createdAt: Date;
-
-  // @UpdateDateColumn({ type: 'timestamp' })
-  // updatedAt: Date;
-
-  // ********************* for dev with sqlite *********************
-  @CreateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @UpdateDateColumn()
   updatedAt: Date;
+
+  @DeleteDateColumn()
+  deletedAt: Date | null;
 }

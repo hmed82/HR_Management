@@ -19,7 +19,9 @@ import {
 } from 'nestjs-paginate';
 import { EmployeesService } from '@/employees/employees.service';
 import { BulkImportResult } from '@/time-entries/interfaces/bulk-import-result.interface';
-import { TimeEntryStatistics } from '@/time-entries/interfaces/time-entery-statistics.interface';
+import { TimeEntryStatistics } from '@/time-entries/interfaces/time-entry-statistics.interface';
+import { uniqueViolationToConflict } from '@/common/utils/db-errors.util';
+import { TimeEntryStatus } from '@/time-entries/enum/time-entry-status.enum';
 
 @Injectable()
 export class TimeEntriesService {
@@ -38,10 +40,15 @@ export class TimeEntriesService {
     // Verify employee exists
     await this.employeesService.findById(employeeId);
 
-    // Check for duplicate entry on same date
-    const existingEntry = await this.timeEntryRepo.findOne({
-      where: { employeeId, date: new Date(date) },
-    });
+    // Check for duplicate entry on same date (soft-deleted rows are excluded
+    // automatically, so their slot is free for re-use). Date params must be
+    // plain 'YYYY-MM-DD' strings — Date objects are bound with a time
+    // component and miss the stored text values.
+    const existingEntry = await this.timeEntryRepo
+      .createQueryBuilder('te')
+      .where('te.employeeId = :employeeId', { employeeId })
+      .andWhere('te.date = :date', { date })
+      .getOne();
 
     if (existingEntry) {
       throw new ConflictException(
@@ -60,7 +67,18 @@ export class TimeEntriesService {
       status,
     });
 
-    return await this.timeEntryRepo.save(timeEntry);
+    try {
+      return await this.timeEntryRepo.save(timeEntry);
+    } catch (error) {
+      // A concurrent request may have inserted the same (employee, date)
+      // after our pre-check.
+      throw (
+        uniqueViolationToConflict(
+          error,
+          `Time entry already exists for employee ${employeeId} on ${date}`,
+        ) ?? error
+      );
+    }
   }
 
   async bulkImport(
@@ -73,65 +91,67 @@ export class TimeEntriesService {
       errors: [],
     };
 
-    // Use transaction for better performance and data consistency
+    // All-or-nothing: any failing row rolls back the whole batch so there is
+    // never a partial import. Errors are collected and reported per row.
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
       for (const dto of timeEntries) {
-        try {
-          // Check if employee exists
-          await this.employeesService.findById(dto.employeeId);
+        // Check if employee exists
+        await this.employeesService.findById(dto.employeeId);
 
-          // Check for duplicate
-          const existing = await queryRunner.manager.findOne(TimeEntry, {
-            where: {
-              employeeId: dto.employeeId,
-              date: new Date(dto.date),
-            },
-          });
+        // Check for duplicates (soft-deleted rows are excluded automatically,
+        // so their slot is free for re-use); date compared as plain string
+        const existing = await queryRunner.manager
+          .getRepository(TimeEntry)
+          .createQueryBuilder('te')
+          .where('te.employeeId = :employeeId', { employeeId: dto.employeeId })
+          .andWhere('te.date = :date', { date: dto.date })
+          .getOne();
 
-          if (existing) {
-            result.failed++;
-            result.errors.push({
-              employeeId: dto.employeeId,
-              date: dto.date,
-              error: 'Duplicate entry for this date',
-            });
-            continue;
-          }
-
-          // Create entry
-          const status = determineStatusFromClocks(dto.clockIn, dto.clockOut);
-          const timeEntry = queryRunner.manager.create(TimeEntry, {
-            employeeId: dto.employeeId,
-            date: new Date(dto.date),
-            clockIn: dto.clockIn,
-            clockOut: dto.clockOut,
-            status,
-          });
-
-          await queryRunner.manager.save(timeEntry);
-          result.imported++;
-        } catch (error) {
-          result.failed++;
-          result.errors.push({
-            employeeId: dto.employeeId,
-            date: dto.date,
-            error: error.message,
-          });
+        if (existing) {
+          throw new Error(
+            `Duplicate entry for employee ${dto.employeeId} on ${dto.date}`,
+          );
         }
+
+        // Create entry
+        const status = determineStatusFromClocks(dto.clockIn, dto.clockOut);
+        const timeEntry = queryRunner.manager.create(TimeEntry, {
+          employeeId: dto.employeeId,
+          date: new Date(dto.date),
+          clockIn: dto.clockIn,
+          clockOut: dto.clockOut,
+          status,
+        });
+
+        await queryRunner.manager.save(timeEntry);
+        result.imported++;
       }
 
       await queryRunner.commitTransaction();
-      this.logger.log(
-        `Bulk import completed: ${result.imported} imported, ${result.failed} failed`,
-      );
+      this.logger.log(`Bulk import completed: ${result.imported} imported`);
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      this.logger.error('Bulk import transaction failed', error.stack);
-      throw new BadRequestException('Bulk import failed: ' + error.message);
+      this.logger.error(
+        'Bulk import rolled back',
+        error instanceof Error ? error.stack : undefined,
+      );
+
+      // Find which row caused the failure for a helpful error message
+      const failingRow = timeEntries[result.imported] ?? null;
+      result.failed = timeEntries.length;
+      result.errors.push({
+        employeeId: failingRow?.employeeId ?? null,
+        date: failingRow?.date ?? null,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new BadRequestException({
+        message: 'Bulk import failed: no rows were imported',
+        ...result,
+      });
     } finally {
       await queryRunner.release();
     }
@@ -142,7 +162,8 @@ export class TimeEntriesService {
   async findAll(query: PaginateQuery): Promise<Paginated<TimeEntry>> {
     const queryBuilder = this.timeEntryRepo
       .createQueryBuilder('timeEntry')
-      .leftJoinAndSelect('timeEntry.employee', 'employee');
+      .leftJoinAndSelect('timeEntry.employee', 'employee')
+      .where('timeEntry.deletedAt IS NULL');
 
     return paginate(query, queryBuilder, {
       sortableColumns: [
@@ -187,7 +208,8 @@ export class TimeEntriesService {
 
     const queryBuilder = this.timeEntryRepo
       .createQueryBuilder('timeEntry')
-      .where('timeEntry.employeeId = :employeeId', { employeeId });
+      .where('timeEntry.employeeId = :employeeId', { employeeId })
+      .andWhere('timeEntry.deletedAt IS NULL');
 
     return paginate(query, queryBuilder, {
       sortableColumns: ['id', 'date', 'clockIn', 'clockOut', 'createdAt'],
@@ -213,21 +235,28 @@ export class TimeEntriesService {
       updateTimeEntryDto.employeeId !== existingTimeEntry.employeeId
     ) {
       await this.employeesService.findById(updateTimeEntryDto.employeeId);
+    }
 
-      // Check for duplicate with new employee
-      if (updateTimeEntryDto.date) {
-        const duplicate = await this.timeEntryRepo.findOne({
-          where: {
-            employeeId: updateTimeEntryDto.employeeId,
-            date: new Date(updateTimeEntryDto.date),
-          },
-        });
+    // Re-check duplicates among live rows whenever the (employeeId, date)
+    // pair is affected — including a date-only change, which previously
+    // slipped through and could create a duplicate the non-unique index
+    // does not catch. The date is compared as a plain 'YYYY-MM-DD' string.
+    if (updateTimeEntryDto.employeeId || updateTimeEntryDto.date) {
+      const resultEmployeeId =
+        updateTimeEntryDto.employeeId ?? existingTimeEntry.employeeId;
+      const resultDate =
+        updateTimeEntryDto.date ?? this.toPlainDate(existingTimeEntry.date);
 
-        if (duplicate && duplicate.id !== id) {
-          throw new ConflictException(
-            'Time entry already exists for this employee on this date',
-          );
-        }
+      const duplicate = await this.timeEntryRepo
+        .createQueryBuilder('te')
+        .where('te.employeeId = :employeeId', { employeeId: resultEmployeeId })
+        .andWhere('te.date = :date', { date: resultDate })
+        .getOne();
+
+      if (duplicate && duplicate.id !== id) {
+        throw new ConflictException(
+          'Time entry already exists for this employee on this date',
+        );
       }
     }
 
@@ -243,12 +272,29 @@ export class TimeEntriesService {
       mergedTimeEntry.clockOut,
     );
 
-    return await this.timeEntryRepo.save(mergedTimeEntry);
+    try {
+      return await this.timeEntryRepo.save(mergedTimeEntry);
+    } catch (error) {
+      // A soft-deleted duplicate row (invisible to the pre-check above)
+      // still occupies the (employeeId, date) unique index slot.
+      throw (
+        uniqueViolationToConflict(
+          error,
+          'Time entry already exists for this employee on this date',
+        ) ?? error
+      );
+    }
+  }
+
+  /** Normalizes a stored date to the plain 'YYYY-MM-DD' form used in queries. */
+  private toPlainDate(date: Date | string): string {
+    if (typeof date === 'string') return date.slice(0, 10);
+    return date.toISOString().slice(0, 10);
   }
 
   async delete(id: number): Promise<void> {
     const existingTimeEntry = await this.findById(id);
-    await this.timeEntryRepo.remove(existingTimeEntry);
+    await this.timeEntryRepo.softRemove(existingTimeEntry);
     this.logger.log(`Time entry ${id} deleted successfully`);
   }
 
@@ -269,7 +315,9 @@ export class TimeEntriesService {
         result.deleted++;
       } catch (error) {
         result.failed++;
-        result.errors.push(`ID ${id}: ${error.message}`);
+        result.errors.push(
+          `ID ${id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
 
@@ -281,21 +329,27 @@ export class TimeEntriesService {
 
   async getStatistics(): Promise<TimeEntryStatistics> {
     // Get total count
-    const total = await this.timeEntryRepo.count();
+    const total = await this.timeEntryRepo.count({ withDeleted: false });
 
     // Get count by status
     const byStatus = await this.timeEntryRepo
       .createQueryBuilder('te')
       .select('te.status', 'status')
       .addSelect('COUNT(te.id)', 'count')
+      .where('te.deletedAt IS NULL') // ignore soft-deleted entries
       .groupBy('te.status')
       .getRawMany();
 
     return {
       total,
-      byStatus: byStatus.map((item) => ({
-        status: item.status,
-        count: parseInt(item.count, 10),
+      byStatus: (
+        byStatus as Array<{
+          status: TimeEntryStatus | null;
+          count: string | number | null;
+        }>
+      ).map((item) => ({
+        status: item.status ?? TimeEntryStatus.INCOMPLETE,
+        count: parseInt(String(item.count ?? ''), 10) || 0,
       })),
     };
   }
@@ -309,7 +363,8 @@ export class TimeEntriesService {
       .createQueryBuilder('timeEntry')
       .leftJoinAndSelect('timeEntry.employee', 'employee')
       .where('timeEntry.date >= :startDate', { startDate })
-      .andWhere('timeEntry.date <= :endDate', { endDate });
+      .andWhere('timeEntry.date <= :endDate', { endDate })
+      .andWhere('timeEntry.deletedAt IS NULL');
 
     return paginate(query, queryBuilder, {
       sortableColumns: ['id', 'date', 'employeeId', 'clockIn', 'clockOut'],

@@ -119,9 +119,13 @@ export class UsersController {
     @Body() updateUserDto: UpdateUserDto,
     @CurrentUser() user: JwtUser,
   ): Promise<User> {
-    // TODO: Create a custom guard/policy for this authorization logic instead of duplicating
     if (user.role !== UserRole.ADMIN && user.id !== id) {
       throw new ForbiddenException('You can only update your own profile');
+    }
+    // Non-admin users must not change their own role or activation status
+    if (user.role !== UserRole.ADMIN) {
+      delete updateUserDto.role;
+      delete updateUserDto.isActive;
     }
     return this.usersService.update(id, updateUserDto);
   }

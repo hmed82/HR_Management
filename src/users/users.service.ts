@@ -9,6 +9,7 @@ import { UpdateUserDto } from '@/users/dto/update-user.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { HashUtil } from '@/common/utils/hash.util';
+import { uniqueViolationToConflict } from '@/common/utils/db-errors.util';
 import {
   PaginateQuery,
   paginate,
@@ -38,7 +39,12 @@ export class UsersService {
       password: hashedPassword,
       ...rest,
     });
-    return await this.usersRepo.save(user);
+    try {
+      return await this.usersRepo.save(user);
+    } catch (error) {
+      // A concurrent request may have inserted the same email after our check
+      throw uniqueViolationToConflict(error, 'Email already in use') ?? error;
+    }
   }
 
   async findAll(query: PaginateQuery): Promise<Paginated<User>> {
@@ -90,6 +96,6 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    await this.usersRepo.remove(user);
+    await this.usersRepo.softRemove(user);
   }
 }
