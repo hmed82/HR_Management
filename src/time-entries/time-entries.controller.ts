@@ -428,6 +428,12 @@ export class TimeEntriesController {
     if (ids.length === 0) {
       throw new BadRequestException('ids must be a non-empty array');
     }
+    const MAX_IDS = 500;
+    if (ids.length > MAX_IDS) {
+      throw new BadRequestException(
+        `ids must contain at most ${MAX_IDS} entries per request`,
+      );
+    }
     return await this.timeEntriesService.bulkDelete(ids);
   }
 

@@ -47,6 +47,16 @@ export class ExcelParserService {
         throw new BadRequestException('Excel file contains no data rows');
       }
 
+      // Cap the row count: each row becomes several queries inside one
+      // transaction during the bulk import, so an unbounded sheet is an
+      // easy memory/connection-exhaustion vector.
+      const MAX_ROWS = 10000;
+      if (rawData.length > MAX_ROWS) {
+        throw new BadRequestException(
+          `Excel file contains too many rows (${rawData.length}). Maximum is ${MAX_ROWS} rows per import.`,
+        );
+      }
+
       this.logger.log(`Parsing ${rawData.length} rows from Excel file`);
 
       // Parse and validate each row
