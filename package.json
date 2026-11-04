@@ -6,7 +6,9 @@
   "private": true,
   "license": "UNLICENSED",
   "overrides": {
-    "jws": "^3.2.3"
+    "jws": "^3.2.3",
+    "multer": "^2.5.0",
+    "proxy-addr": "^2.0.8"
   },
   "scripts": {
     "build": "nest build",
