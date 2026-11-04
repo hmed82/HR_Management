@@ -60,9 +60,9 @@ export const envValidationSchema = z
     CORS_CREDENTIALS: booleanWithDefault(true),
     CORS_MAX_AGE: numberWithDefault(3600),
 
-    JWT_SECRET: z.string().min(1),
+    JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
     JWT_EXPIRES_IN: z.string().default('3600s'),
-    BCRYPT_SALT_ROUNDS: numberWithDefault(10).pipe(z.number().min(4).max(31)),
+    BCRYPT_SALT_ROUNDS: numberWithDefault(10).pipe(z.number().min(10).max(31)),
     MAX_FILE_SIZE: numberWithDefault(10485760),
     ALLOWED_MIME_TYPES: z
       .string()
@@ -71,6 +71,17 @@ export const envValidationSchema = z
       ),
   })
   .superRefine((env, ctx) => {
+    // Browsers reject credentialed wildcard CORS — fail fast at bootstrap
+    // instead of shipping a misconfiguration that silently breaks clients.
+    if (env.CORS_ORIGIN === '*' && env.CORS_CREDENTIALS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ORIGIN'],
+        message:
+          "CORS_ORIGIN cannot be '*' when CORS_CREDENTIALS is true — use an explicit origin.",
+      });
+    }
+
     if (!(SERVER_DB_TYPES as readonly string[]).includes(env.DB_TYPE)) return;
 
     for (const key of ['DB_USERNAME', 'DB_PASSWORD', 'DB_NAME'] as const) {
