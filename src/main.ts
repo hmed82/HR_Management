@@ -3,6 +3,7 @@ import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ValidationPipe } from '@nestjs/common';
+import helmet from 'helmet';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -23,7 +24,14 @@ async function bootstrap() {
     .build();
 
   const documentFactory = () => SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api', app, documentFactory);
+  // Swagger UI is a development/qa tool: it enumerates the whole API, so it
+  // is not served in production deployments.
+  if ((configService.get<string>('NODE_ENV') ?? 'development') !== 'production') {
+    SwaggerModule.setup('api', app, documentFactory);
+  }
+
+  // Baseline security headers (X-Content-Type-Options, X-Frame-Options, etc.).
+  app.use(helmet());
 
   app.useGlobalPipes(
     new ValidationPipe({
