@@ -10,6 +10,15 @@ import { AuthResponse } from '@/auth/interfaces/auth-response.interface';
 
 @Injectable()
 export class AuthService {
+  /**
+   * A precomputed bcrypt hash of a random string. Compared against when a
+   * login attempt references an unknown email so that both paths cost the
+   * same time — otherwise the fast "user not found" response leaks which
+   * emails are registered (timing side-channel / user enumeration).
+   */
+  private static readonly DUMMY_BCRYPT_HASH =
+    '$2b$10$7i.Nu1tr4O.wZtThCP1UleCvhrxKE6vh9A3wXZC82EwC9zhFYo41a';
+
   constructor(
     private usersService: UsersService,
     private jwtService: JwtService,
@@ -31,6 +40,12 @@ export class AuthService {
     const user = await this.usersService.findByEmail(loginDto.email);
 
     if (!user) {
+      // Burn the same bcrypt time as the found-user path before responding,
+      // so response timing does not reveal whether the email exists.
+      await this.hashUtil.comparePassword(
+        loginDto.password,
+        AuthService.DUMMY_BCRYPT_HASH,
+      );
       throw new UnauthorizedException('Invalid credentials');
     }
 
