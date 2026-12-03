@@ -38,3 +38,5 @@ services:
       # https://hr-management-api-jkds.onrender.com — the frontend must use it.
       - key: CORS_ORIGIN
         value: https://grh-rh.vercel.app
+      - key: CORS_ALLOWED_HEADERS
+        value: Content-Type,Accept,Authorization

@@ -62,7 +62,9 @@ export const envValidationSchema = z
 
     CORS_ORIGIN: z.string().default('*'),
     CORS_METHODS: z.string().default('GET,HEAD,PUT,PATCH,POST,DELETE'),
-    CORS_ALLOWED_HEADERS: z.string().default('Content-Type,Accept'),
+    CORS_ALLOWED_HEADERS: z
+      .string()
+      .default('Content-Type,Accept,Authorization'),
     CORS_CREDENTIALS: booleanWithDefault(true),
     CORS_MAX_AGE: numberWithDefault(3600),
 
