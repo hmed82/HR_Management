@@ -87,21 +87,11 @@ export class EmployeesController {
     return this.employeesService.getStatistics();
   }
 
-  @ApiOperation({ summary: 'Get all employees with pagination' })
+  @ApiOperation({ summary: 'Get employees by department (paginated)' })
   @ApiOkResponse({
-    description: 'Employees retrieved successfully',
-    type: [EmployeeDto],
-  })
-  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  @Get()
-  findAll(@Paginate() query: PaginateQuery): Promise<Paginated<Employee>> {
-    return this.employeesService.findAll(query);
-  }
-
-  @ApiOperation({ summary: 'Get employees by department' })
-  @ApiOkResponse({
-    description: 'Employees in department retrieved successfully',
-    type: [EmployeeDto],
+    description:
+      'Employees in department retrieved successfully. Returns paginated result with data, meta (pagination info), and links.',
+    type: Paginated<EmployeeDto>,
   })
   @ApiNotFoundResponse({ description: 'Department not found' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
@@ -109,21 +99,22 @@ export class EmployeesController {
   @Get('department/:departmentId')
   findByDepartment(
     @Param('departmentId', ParseIntPipe) departmentId: number,
-  ): Promise<Employee[]> {
-    return this.employeesService.findByDepartment(departmentId);
+    @Paginate() query: PaginateQuery,
+  ): Promise<Paginated<Employee>> {
+    return this.employeesService.findByDepartment(departmentId, query);
   }
 
-  @ApiOperation({ summary: 'Get employee by ID' })
+  @ApiOperation({ summary: 'Get all employees (paginated)' })
   @ApiOkResponse({
-    description: 'Employee found successfully',
-    type: EmployeeDto,
+    description:
+      'Employees retrieved successfully. Returns paginated result with data, meta (pagination info), and links.',
+    type: Paginated<EmployeeDto>,
   })
-  @ApiNotFoundResponse({ description: 'Employee not found' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @Serialize(EmployeeDto)
-  @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number): Promise<Employee> {
-    return this.employeesService.findById(id);
+  @Get()
+  findAll(@Paginate() query: PaginateQuery): Promise<Paginated<Employee>> {
+    return this.employeesService.findAll(query);
   }
 
   @ApiOperation({ summary: 'Get employee with department details' })
@@ -141,6 +132,19 @@ export class EmployeesController {
     return this.employeesService.findOneWithDepartment(id);
   }
 
+  @ApiOperation({ summary: 'Get employee by ID' })
+  @ApiOkResponse({
+    description: 'Employee found successfully',
+    type: EmployeeDto,
+  })
+  @ApiNotFoundResponse({ description: 'Employee not found' })
+  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
+  @Serialize(EmployeeDto)
+  @Get(':id')
+  findOne(@Param('id', ParseIntPipe) id: number): Promise<Employee> {
+    return this.employeesService.findById(id);
+  }
+
   @ApiOperation({ summary: 'Update employee (Admin only)' })
   @ApiOkResponse({
     description: 'Employee successfully updated',
@@ -152,12 +156,11 @@ export class EmployeesController {
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @ApiForbiddenResponse({ description: 'Admin access required' })
   @Roles(UserRole.ADMIN)
-  @Serialize(EmployeeDto)
   @Patch(':id')
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateEmployeeDto: UpdateEmployeeDto,
-  ): Promise<EmployeeDto> {
+  ): Promise<Employee> {
     return this.employeesService.update(id, updateEmployeeDto);
   }
 

@@ -8,7 +8,8 @@ import {
   Delete,
   ForbiddenException,
   ParseIntPipe,
-  Query,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -31,18 +32,17 @@ import { UserRole } from '@/users/enums/user-role.enum';
 import { Roles } from '@/auth/decorators/roles.decorator';
 import { CurrentUser } from '@/users/decorators/current-user.decorator';
 import type { JwtUser } from '@/users/decorators/current-user.decorator';
-import { PaginatedResult } from '@/common/interfaces/paginated-result.interface';
-import { PaginationDto } from '@/common/dto/pagination.dto';
+import { Paginate, Paginated } from 'nestjs-paginate';
+import type { PaginateQuery } from 'nestjs-paginate';
 import { User } from '@/users/entities/user.entity';
 
 @ApiTags('Users')
+@Serialize(UserDto)
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  // Only admins can create users
-  @Roles(UserRole.ADMIN) // Global guards already applied
-  @Serialize(UserDto)
+  @Roles(UserRole.ADMIN)
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a new user (Admin only)' })
@@ -59,25 +59,6 @@ export class UsersController {
     return await this.usersService.create(createUserDto);
   }
 
-  // Only admins can get all users
-  @Roles(UserRole.ADMIN)
-  @Get()
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get all users (Admin only)' })
-  @ApiOkResponse({
-    description: 'Users retrieved successfully',
-    type: [UserDto],
-  })
-  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  @ApiForbiddenResponse({ description: 'Admin access required' })
-  async findAll(
-    @Query() paginationDto: PaginationDto,
-  ): Promise<PaginatedResult<UserDto>> {
-    return this.usersService.findAll(paginationDto.page, paginationDto.limit);
-  }
-
-  // Current user's profile
-  @Serialize(UserDto)
   @Get('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get current user profile' })
@@ -86,15 +67,28 @@ export class UsersController {
     type: UserDto,
   })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  async getProfile(@CurrentUser() user: JwtUser): Promise<User | null> {
+  async getProfile(@CurrentUser() user: JwtUser): Promise<User> {
     return this.usersService.findById(user.id);
   }
 
-  // User or admin can access specific user
-  @Serialize(UserDto)
+  @Roles(UserRole.ADMIN)
+  @Get()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get all users (Admin only, paginated)' })
+  @ApiOkResponse({
+    description:
+      'Users retrieved successfully. Returns paginated result with data, meta (pagination info), and links.',
+    type: Paginated<UserDto>,
+  })
+  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
+  @ApiForbiddenResponse({ description: 'Admin access required' })
+  async findAll(@Paginate() query: PaginateQuery): Promise<Paginated<User>> {
+    return this.usersService.findAll(query);
+  }
+
   @Get('/:id')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get user by ID' })
+  @ApiOperation({ summary: 'Get user by ID (Admin or own profile)' })
   @ApiOkResponse({ description: 'User found successfully', type: UserDto })
   @ApiNotFoundResponse({ description: 'User not found' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
@@ -102,15 +96,13 @@ export class UsersController {
   async findOne(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: JwtUser,
-  ): Promise<User | null> {
+  ): Promise<User> {
     if (user.role !== UserRole.ADMIN && user.id !== id) {
       throw new ForbiddenException('You can only access your own profile');
     }
     return this.usersService.findById(id);
   }
 
-  // User or admin can update
-  @Serialize(UserDto)
   @Patch('/:id')
   @ApiBearerAuth()
   @ApiOperation({
@@ -119,6 +111,7 @@ export class UsersController {
   @ApiOkResponse({ description: 'User successfully updated', type: UserDto })
   @ApiNotFoundResponse({ description: 'User not found' })
   @ApiBadRequestResponse({ description: 'Invalid input data' })
+  @ApiConflictResponse({ description: 'Email already in use' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @ApiForbiddenResponse({ description: 'You can only update your own profile' })
   async update(
@@ -129,10 +122,14 @@ export class UsersController {
     if (user.role !== UserRole.ADMIN && user.id !== id) {
       throw new ForbiddenException('You can only update your own profile');
     }
+    // Non-admin users must not change their own role or activation status
+    if (user.role !== UserRole.ADMIN) {
+      delete updateUserDto.role;
+      delete updateUserDto.isActive;
+    }
     return this.usersService.update(id, updateUserDto);
   }
 
-  // Only admins can delete
   @Roles(UserRole.ADMIN)
   @Delete('/:id')
   @ApiBearerAuth()
@@ -141,7 +138,8 @@ export class UsersController {
   @ApiNotFoundResponse({ description: 'User not found' })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @ApiForbiddenResponse({ description: 'Admin access required' })
-  async remove(@Param('id', ParseIntPipe) id: number): Promise<string> {
-    return await this.usersService.remove(id);
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async remove(@Param('id', ParseIntPipe) id: number): Promise<void> {
+    await this.usersService.remove(id);
   }
 }

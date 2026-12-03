@@ -5,6 +5,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
+  DeleteDateColumn,
 } from 'typeorm';
 import { Employee } from '@/employees/entities/employee.entity';
 
@@ -22,23 +23,12 @@ export class Department {
   @OneToMany(() => Employee, (employee) => employee.department)
   employees: Employee[];
 
-  // ********************* for prod when i swich back to mysql or postgres *********************
-
-  // @CreateDateColumn({ type: 'timestamp' })
-  // createdAt: Date;
-
-  // @UpdateDateColumn({ type: 'timestamp' })
-  // updatedAt: Date;
-
-  // ********************* for dev with sqlite *********************
-
-  @CreateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @UpdateDateColumn()
   updatedAt: Date;
+
+  @DeleteDateColumn()
+  deletedAt: Date | null;
 }

@@ -6,6 +6,7 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '@/auth/decorators/public.decorator';
+import type { JwtUser } from '@/users/decorators/current-user.decorator';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -24,19 +25,23 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       return true; // Skip authentication
     }
 
-    //If not public, call Passport JWT
+    // If not public, call Passport JWT
     return super.canActivate(context); // This triggers JwtStrategy
   }
 
-  handleRequest(err: any, user: any, info: any) {
-    if (info?.name === 'TokenExpiredError') {
+  handleRequest<TUser extends JwtUser>(
+    err: Error | undefined,
+    user: TUser | false | null | undefined,
+    info: (Error & { name?: string }) | undefined,
+  ): TUser {
+    if (!err && info?.name === 'TokenExpiredError') {
       throw new UnauthorizedException('Token has expired');
     }
-    if (info?.name === 'JsonWebTokenError') {
+    if (!err && info?.name === 'JsonWebTokenError') {
       throw new UnauthorizedException('Invalid token');
     }
     if (err || !user) {
-      throw err || new UnauthorizedException('Authentication failed');
+      throw err ?? new UnauthorizedException('Authentication failed');
     }
     return user;
   }

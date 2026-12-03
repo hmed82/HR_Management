@@ -5,13 +5,18 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { CreateEmployeeDto } from './dto/create-employee.dto';
-import { UpdateEmployeeDto } from './dto/update-employee.dto';
-import { Employee } from './entities/employee.entity';
-import { PaginateQuery, paginate, Paginated } from 'nestjs-paginate';
-import { DepartmentsService } from '../departments/departments.service';
+import { CreateEmployeeDto } from '@/employees/dto/create-employee.dto';
+import { UpdateEmployeeDto } from '@/employees/dto/update-employee.dto';
+import { Employee } from '@/employees/entities/employee.entity';
+import {
+  PaginateQuery,
+  paginate,
+  Paginated,
+  FilterOperator,
+} from 'nestjs-paginate';
+import { DepartmentsService } from '@/departments/departments.service';
+import { uniqueViolationToConflict } from '@/common/utils/db-errors.util';
 
-// Interface for statistics
 export interface EmployeeStatistics {
   total: number;
   active: number;
@@ -38,18 +43,16 @@ export class EmployeesService {
       const existingEmployee = await this.employeesRepo.findOne({
         where: { email },
       });
+
       if (existingEmployee) {
-        throw new ConflictException('Employee with this email already exists');
+        throw new ConflictException(
+          'Employee with this email already exists (note: email is also reserved by soft-deleted employee records)',
+        );
       }
     }
 
     //Check if department exists
-    const department = await this.departmentsService.findById(departmentId);
-    if (!department) {
-      throw new NotFoundException(
-        `Department with ID ${departmentId} not found`,
-      );
-    }
+    await this.departmentsService.findById(departmentId);
 
     const employee = this.employeesRepo.create({
       email,
@@ -57,16 +60,37 @@ export class EmployeesService {
       ...rest,
     });
 
-    return await this.employeesRepo.save(employee);
+    try {
+      return await this.employeesRepo.save(employee);
+    } catch (error) {
+      throw (
+        uniqueViolationToConflict(
+          error,
+          'Employee with this email already exists',
+        ) ?? error
+      );
+    }
   }
 
-  // using the nestjs-paginate package
-  // check getall in employees module for the official NestJs Doc approach
   async findAll(query: PaginateQuery): Promise<Paginated<Employee>> {
     return paginate(query, this.employeesRepo, {
-      sortableColumns: ['id'],
+      sortableColumns: [
+        'id',
+        'firstName',
+        'lastName',
+        'email',
+        'hireDate',
+        'createdAt',
+      ],
+      searchableColumns: ['firstName', 'lastName', 'email'],
+      filterableColumns: {
+        departmentId: [FilterOperator.EQ],
+        isActive: [FilterOperator.EQ],
+      },
+      defaultSortBy: [['id', 'ASC']],
       defaultLimit: 10,
       maxLimit: 100,
+      relations: ['department'],
     });
   }
 
@@ -93,10 +117,33 @@ export class EmployeesService {
     return employee;
   }
 
-  async findByDepartment(departmentId: number): Promise<Employee[]> {
-    return this.employeesRepo.find({
-      where: { departmentId },
-      relations: ['department'],
+  async findByDepartment(
+    departmentId: number,
+    query: PaginateQuery,
+  ): Promise<Paginated<Employee>> {
+    await this.departmentsService.findById(departmentId);
+
+    const queryBuilder = this.employeesRepo
+      .createQueryBuilder('employee')
+      .where('employee.departmentId = :departmentId', { departmentId })
+      .andWhere('employee.deletedAt IS NULL');
+
+    return paginate(query, queryBuilder, {
+      sortableColumns: [
+        'id',
+        'firstName',
+        'lastName',
+        'email',
+        'hireDate',
+        'createdAt',
+      ],
+      searchableColumns: ['firstName', 'lastName', 'email'],
+      filterableColumns: {
+        isActive: [FilterOperator.EQ],
+      },
+      defaultSortBy: [['id', 'ASC']],
+      defaultLimit: 10,
+      maxLimit: 100,
     });
   }
 
@@ -108,11 +155,7 @@ export class EmployeesService {
     id: number,
     updateEmployeeDto: UpdateEmployeeDto,
   ): Promise<Employee> {
-    const employee = await this.employeesRepo.findOne({ where: { id } });
-
-    if (!employee) {
-      throw new NotFoundException(`Employee with ID ${id} not found`);
-    }
+    const employee = await this.findById(id);
 
     // Check email uniqueness if email is being updated
     if (updateEmployeeDto.email && updateEmployeeDto.email !== employee.email) {
@@ -125,29 +168,28 @@ export class EmployeesService {
     }
 
     // Verify department exists if being updated
+    // If departmentId doestnt exist : departmentsService.findById throws NotFoundException
     if (updateEmployeeDto.departmentId) {
-      const department = await this.departmentsService.findById(
-        updateEmployeeDto.departmentId,
-      );
-      if (!department) {
-        throw new NotFoundException(
-          `Department with ID ${updateEmployeeDto.departmentId} not found`,
-        );
-      }
+      await this.departmentsService.findById(updateEmployeeDto.departmentId);
     }
 
     Object.assign(employee, updateEmployeeDto);
-    return this.employeesRepo.save(employee);
+    try {
+      return await this.employeesRepo.save(employee);
+    } catch (error) {
+      // A soft-deleted employee can still reserve the email (unique index)
+      throw (
+        uniqueViolationToConflict(
+          error,
+          'Email already exists (or is reserved by a deleted employee record)',
+        ) ?? error
+      );
+    }
   }
 
-  //************************************************************************************************************** */
-
   async delete(id: number): Promise<void> {
-    const employee = await this.employeesRepo.findOne({ where: { id } });
-    if (!employee) {
-      throw new NotFoundException(`Employee with ID ${id} not found`);
-    }
-    await this.employeesRepo.remove(employee);
+    const employee = await this.findById(id);
+    await this.employeesRepo.softRemove(employee);
   }
 
   async getStatistics(): Promise<EmployeeStatistics> {
@@ -158,46 +200,43 @@ export class EmployeesService {
       .select('department.id', 'departmentId')
       .addSelect('department.name', 'departmentName')
       .addSelect('COUNT(employee.id)', 'count')
-      .where('department.id IS NOT NULL') // Only count employees with departments
+      .where('employee.deletedAt IS NULL') // ignore soft-deleted employees
+      .andWhere('department.id IS NOT NULL') // Only count employees with departments
       .groupBy('department.id')
       .addGroupBy('department.name')
       .getRawMany();
 
-    // const total = await this.employeesRepo.count();
-    // const active = await this.employeesRepo.count({
-    //   where: { isActive: true },
-    // });
-    // const inactive = total - active;
-
-    // return {
-    //   total,
-    //   active,
-    //   inactive,
-    //   byDepartment: byDepartment.map((item) => ({
-    //     departmentId: item.departmentId,
-    //     departmentName: item.departmentName,
-    //     count: parseInt(item.count, 10),
-    //   })),
-    // };
-
     // Single query to get all statistics
-    const stats = await this.employeesRepo
+    // Booleans are stored as 1/0 by SQLite and tinyint(1) by MySQL,
+    // so compare against 1 / 0 rather than `true` / `false`.
+    const stats = (await this.employeesRepo
       .createQueryBuilder('employee')
       .select([
         'COUNT(employee.id) as total',
-        'SUM(CASE WHEN employee.isActive = true THEN 1 ELSE 0 END) as active',
-        'SUM(CASE WHEN employee.isActive = false THEN 1 ELSE 0 END) as inactive',
+        'SUM(CASE WHEN employee.isActive = 1 THEN 1 ELSE 0 END) as active',
+        'SUM(CASE WHEN employee.isActive = 0 THEN 1 ELSE 0 END) as inactive',
       ])
-      .getRawOne();
+      .where('employee.deletedAt IS NULL') // ignore soft-deleted employees
+      .getRawOne()) as {
+      total: string | number | null;
+      active: string | number | null;
+      inactive: string | number | null;
+    } | null;
 
     return {
-      total: parseInt(stats.total, 10) || 0,
-      active: parseInt(stats.active, 10) || 0,
-      inactive: parseInt(stats.inactive, 10) || 0,
-      byDepartment: byDepartment.map((item) => ({
-        departmentId: parseInt(item.departmentId, 10),
-        departmentName: item.departmentName,
-        count: parseInt(item.count, 10),
+      total: parseInt(String(stats?.total ?? ''), 10) || 0,
+      active: parseInt(String(stats?.active ?? ''), 10) || 0,
+      inactive: parseInt(String(stats?.inactive ?? ''), 10) || 0,
+      byDepartment: (
+        byDepartment as Array<{
+          departmentId: string | number | null;
+          departmentName: string | null;
+          count: string | number | null;
+        }>
+      ).map((item) => ({
+        departmentId: parseInt(String(item.departmentId ?? ''), 10) || 0,
+        departmentName: item.departmentName ?? '',
+        count: parseInt(String(item.count ?? ''), 10) || 0,
       })),
     };
   }

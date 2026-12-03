@@ -7,13 +7,19 @@ import {
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '@/auth/decorators/roles.decorator';
 import { UserRole } from '@/users/enums/user-role.enum';
+import type { JwtUser } from '@/users/decorators/current-user.decorator';
+
+interface RequestWithUser {
+  user?: JwtUser;
+}
 
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
-  //  Check if route requires specific roles
+
+  // Check if route requires specific roles
   canActivate(context: ExecutionContext): boolean {
-    //  READ the metadata attached by @Roles()
+    // READ the metadata attached by @Roles()
     const requiredRoles = this.reflector.getAllAndOverride<UserRole[]>(
       ROLES_KEY, // What metadata key to look for
       [
@@ -26,17 +32,14 @@ export class RolesGuard implements CanActivate {
       return true; // No role requirement, allow
     }
 
-    //  Get user from request (set by JwtAuthStrategy (validate (payload))  that's in request.user)
-    const { user } = context.switchToHttp().getRequest();
+    // Get user from request (set by JwtStrategy via request.user)
+    const { user } = context.switchToHttp().getRequest<RequestWithUser>();
 
-    //  Check if user has required role (request.user.role)
     if (!user) {
       throw new ForbiddenException('User not authenticated');
     }
 
-    const hasRole = requiredRoles.includes(user.role);
-
-    if (!hasRole) {
+    if (!requiredRoles.includes(user.role)) {
       throw new ForbiddenException(
         'You do not have permission to access this resource',
       );

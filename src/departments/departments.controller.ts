@@ -7,7 +7,8 @@ import {
   Param,
   Delete,
   ParseIntPipe,
-  NotFoundException,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -34,11 +35,11 @@ import type { PaginateQuery } from 'nestjs-paginate';
 
 @ApiTags('Departments')
 @ApiBearerAuth()
+@Serialize(DepartmentDto)
 @Controller('departments')
 export class DepartmentsController {
-  constructor(private readonly departmentsService: DepartmentsService) { }
+  constructor(private readonly departmentsService: DepartmentsService) {}
 
-  @Serialize(DepartmentDto)
   @ApiOperation({ summary: 'Create a new department (Admin only)' })
   @ApiResponse({
     status: 201,
@@ -57,10 +58,27 @@ export class DepartmentsController {
     return this.departmentsService.create(createDepartmentDto);
   }
 
-  @ApiOperation({ summary: 'Get all departments' })
+  @ApiOperation({
+    summary: 'Get all departments with employee count (paginated)',
+  })
   @ApiOkResponse({
-    description: 'Departments retrieved successfully',
-    type: [DepartmentDto],
+    description:
+      'Departments with employee count retrieved successfully. Returns paginated result with data, meta (pagination info), and links.',
+    type: Paginated<DepartmentDto>,
+  })
+  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
+  @Get('employee-count')
+  async getAllDepartmentsWithEmployeeCount(
+    @Paginate() query: PaginateQuery,
+  ): Promise<Paginated<Department>> {
+    return this.departmentsService.findAllWithEmployeeCount(query);
+  }
+
+  @ApiOperation({ summary: 'Get all departments (paginated)' })
+  @ApiOkResponse({
+    description:
+      'Departments retrieved successfully. Returns paginated result with data, meta (pagination info), and links.',
+    type: Paginated<DepartmentDto>,
   })
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @Get()
@@ -68,19 +86,6 @@ export class DepartmentsController {
     return this.departmentsService.findAll(query);
   }
 
-  @Serialize(DepartmentDto)
-  @ApiOperation({ summary: 'Get all departments with employee count' })
-  @ApiOkResponse({
-    description: 'Departments with employee count retrieved successfully',
-    type: [DepartmentDto],
-  })
-  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  @Get('employee-count')
-  async getAllDepartmentsWithEmployeeCount(): Promise<Department[]> {
-    return this.departmentsService.findAllWithEmployeeCount();
-  }
-
-  @Serialize(DepartmentDto)
   @ApiOperation({ summary: 'Get department by ID' })
   @ApiOkResponse({
     description: 'Department found successfully',
@@ -90,40 +95,9 @@ export class DepartmentsController {
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @Get(':id')
   async findOne(@Param('id', ParseIntPipe) id: number): Promise<Department> {
-    const department = await this.departmentsService.findById(id);
-    if (!department) {
-      throw new NotFoundException(`Department with ID ${id} not found`);
-    }
-    return department;
+    return this.departmentsService.findById(id);
   }
 
-  @ApiOperation({ summary: 'Get department with all employees' })
-  @ApiOkResponse({
-    description: 'Department with employees retrieved successfully',
-  })
-  @ApiNotFoundResponse({ description: 'Department not found' })
-  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  @Get(':id/employees')
-  async getDepartmentWithEmployees(
-    @Param('id', ParseIntPipe) id: number,
-  ): Promise<Department> {
-    return this.departmentsService.findOneWithEmployees(id);
-  }
-
-  @ApiOperation({ summary: 'Get department with active employees only' })
-  @ApiOkResponse({
-    description: 'Department with active employees retrieved successfully',
-  })
-  @ApiNotFoundResponse({ description: 'Department not found' })
-  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
-  @Get(':id/active-employees')
-  async getDepartmentWithActiveEmployees(
-    @Param('id', ParseIntPipe) id: number,
-  ): Promise<Department> {
-    return this.departmentsService.findOneWithActiveEmployees(id);
-  }
-
-  @Serialize(DepartmentDto)
   @ApiOperation({ summary: 'Update department (Admin only)' })
   @ApiOkResponse({
     description: 'Department successfully updated',
@@ -152,8 +126,9 @@ export class DepartmentsController {
   @ApiUnauthorizedResponse({ description: 'Not authenticated' })
   @ApiForbiddenResponse({ description: 'Admin access required' })
   @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @Delete(':id')
-  async remove(@Param('id', ParseIntPipe) id: number): Promise<string> {
-    return this.departmentsService.remove(id);
+  async remove(@Param('id', ParseIntPipe) id: number): Promise<void> {
+    await this.departmentsService.remove(id);
   }
 }

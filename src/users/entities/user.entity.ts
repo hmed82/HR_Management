@@ -5,6 +5,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  DeleteDateColumn,
 } from 'typeorm';
 import { UserRole } from '@/users/enums/user-role.enum';
 
@@ -26,33 +27,24 @@ export class User {
   @Column({ type: 'boolean', default: true })
   isActive: boolean;
 
-  // ********************* for prod when i swich back to mysql or postgres *********************
-
-  // @Column({ type: 'enum', enum: ['admin', 'user'], default: 'user' })
-  // role: 'admin' | 'user';
-
-  // @CreateDateColumn({ type: 'timestamp' })
-  // createdAt: Date;
-
-  // @UpdateDateColumn({ type: 'timestamp' })
-  // updatedAt: Date;
-
-  // ********************* for dev with sqlite *********************
-
   @Column({
-    type: 'varchar', // Changed from enum to varchar
+    type: 'varchar',
+    length: 20,
     enum: UserRole,
     default: UserRole.USER,
   })
   role: UserRole;
 
-  @CreateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({
-    type: 'datetime', // Changed from timestamp to datetime for SQLite
-  })
+  @UpdateDateColumn()
   updatedAt: Date;
+
+  /**
+   * Soft-delete timestamp. Present means the user was deleted; users are
+   * never hard-removed so audit/history is preserved.
+   */
+  @DeleteDateColumn()
+  deletedAt: Date | null;
 }
