@@ -206,15 +206,15 @@ export class EmployeesService {
       .addGroupBy('department.name')
       .getRawMany();
 
-    // Single query to get all statistics
-    // Booleans are stored as 1/0 by SQLite and tinyint(1) by MySQL,
-    // so compare against 1 / 0 rather than `true` / `false`.
+    // Single query to get all statistics.
+    // Compare against boolean literals: PostgreSQL rejects `boolean = integer`,
+    // while SQLite and MySQL map `true` / `false` to 1 / 0.
     const stats = (await this.employeesRepo
       .createQueryBuilder('employee')
       .select([
         'COUNT(employee.id) as total',
-        'SUM(CASE WHEN employee.isActive = 1 THEN 1 ELSE 0 END) as active',
-        'SUM(CASE WHEN employee.isActive = 0 THEN 1 ELSE 0 END) as inactive',
+        'SUM(CASE WHEN employee.isActive = true THEN 1 ELSE 0 END) as active',
+        'SUM(CASE WHEN employee.isActive = false THEN 1 ELSE 0 END) as inactive',
       ])
       .where('employee.deletedAt IS NULL') // ignore soft-deleted employees
       .getRawOne()) as {
