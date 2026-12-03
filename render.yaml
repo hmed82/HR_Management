@@ -8,7 +8,7 @@ services:
     plan: free
     region: virginia # same region family as the Neon database (aws us-east-1)
     buildCommand: npm ci && npm run build
-    startCommand: npm run start:prod
+    startCommand: npm run migration:run && npm run start:prod
     healthCheckPath: /
     autoDeploy: true
     envVars:

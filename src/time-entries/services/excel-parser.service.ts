@@ -319,6 +319,6 @@ export class ExcelParserService {
     });
 
     const data = await workbook.xlsx.writeBuffer();
-    return Buffer.from(data as ArrayBuffer);
+    return Buffer.from(data);
   }
 }

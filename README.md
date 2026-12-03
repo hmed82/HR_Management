@@ -332,12 +332,17 @@ GET /time-entries?filter.employeeId=1&filter.status=INVALID&filter.date.gte=2026
 Recommended layout: **frontend on Vercel**, **API on Render** (free web service), **database on Neon** (free Postgres).
 
 1. **Database** — create a Neon project and copy the *pooled* connection string (`...neon.tech/dbname?sslmode=require`).
-2. **Schema + first admin** — run once from this repo, pointed at Neon:
+2. **Schema + first admin** — the schema lives in `src/database/migrations/`
+   and Render applies it automatically (`npm run migration:run` before boot).
+   To apply it manually once, from this repo pointed at Neon:
    ```bash
-   DATABASE_URL="postgres://…" DB_TYPE=postgres DB_SSL=true npm run db:push
+   DATABASE_URL="postgres://…" DB_TYPE=postgres DB_SSL=true npm run migration:run
    DATABASE_URL="postgres://…" DB_TYPE=postgres DB_SSL=true ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run seed
    ```
-   `db:push` creates every table from the entities; the deployed API runs with `DB_SYNCHRONIZE=false` and never mutates the schema.
+   Future schema changes: edit the entities, then
+   `npm run migration:generate -- src/database/migrations/<Name>` and commit
+   the generated file; `migration:run` applies it on the next deploy. Run
+   `npm run migration:revert` to undo the last one locally.
 3. **API on Render** — `render.yaml` in this repo is a Blueprint: Render dashboard → *New + → Blueprint* → pick the repo → paste `DATABASE_URL` and `CORS_ORIGIN` (the exact Vercel URL of the frontend, no trailing slash) when prompted → Apply. A `GET /` health endpoint is provided for Render's checks.
 4. **Frontend on Vercel** — deploy `hr-frontend` with `VITE_API_BASE_URL=https://<render-service>.onrender.com`.
 
