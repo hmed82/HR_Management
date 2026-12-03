@@ -6,7 +6,7 @@ services:
     name: hr-management-api
     runtime: node
     plan: free
-    region: frankfurt # pick the region closest to you
+    region: virginia # same region family as the Neon database (aws us-east-1)
     buildCommand: npm ci && npm run build
     startCommand: npm run start:prod
     healthCheckPath: /
