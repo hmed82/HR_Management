@@ -26,7 +26,9 @@ async function bootstrap() {
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   // Swagger UI is a development/qa tool: it enumerates the whole API, so it
   // is not served in production deployments.
-  if ((configService.get<string>('NODE_ENV') ?? 'development') !== 'production') {
+  if (
+    (configService.get<string>('NODE_ENV') ?? 'development') !== 'production'
+  ) {
     SwaggerModule.setup('api', app, documentFactory);
   }
 

@@ -26,7 +26,11 @@ import { TimeEntryUniqueIndexInstaller } from '@/time-entries/time-entry-unique-
       }),
     }),
   ],
-  providers: [TimeEntriesService, ExcelParserService, TimeEntryUniqueIndexInstaller],
+  providers: [
+    TimeEntriesService,
+    ExcelParserService,
+    TimeEntryUniqueIndexInstaller,
+  ],
   controllers: [TimeEntriesController],
 })
 export class TimeEntriesModule {}

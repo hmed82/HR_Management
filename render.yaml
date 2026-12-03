@@ -1,0 +1,38 @@
+# Render Blueprint — deploys the HR API as a free web service.
+# In the Render dashboard: New + → Blueprint → select this repository → Apply.
+# You are prompted for the values marked `sync: false` (nothing is guessed).
+services:
+  - type: web
+    name: hr-management-api
+    runtime: node
+    plan: free
+    region: frankfurt # pick the region closest to you
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.x
+      - key: NODE_ENV
+        value: production
+      # Database: any Postgres provider. Neon's free tier is the usual pick.
+      - key: DB_TYPE
+        value: postgres
+      - key: DB_SSL
+        value: 'true'
+      - key: DATABASE_URL
+        sync: false # paste the Neon pooled connection string here
+      # Auth
+      - key: JWT_SECRET
+        generateValue: true # random 64-char secret, generated on first apply
+      - key: JWT_EXPIRES_IN
+        value: 1h
+      # CORS: the exact Vercel URL of the frontend (no trailing slash)
+      - key: CORS_ORIGIN
+        sync: false
+      # Only needed if you run `npm run seed` from the Render shell
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

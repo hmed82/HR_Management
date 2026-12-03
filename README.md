@@ -124,6 +124,9 @@ DB_DATABASE=db.sqlite
 # DB_USERNAME=your_db_user
 # DB_PASSWORD=your_db_password
 # DB_NAME=hr_management
+# Or a single connection string for Postgres (managed providers):
+# DATABASE_URL=postgres://user:password@host/db?sslmode=require
+# DB_SSL=true               # required by managed providers (Neon, Render Postgres)
 DB_SYNCHRONIZE=false      # MUST stay false in production (bootstrap refuses to start otherwise)
 
 # JWT Configuration
@@ -322,7 +325,23 @@ GET /time-entries?filter.employeeId=1&filter.status=INVALID&filter.date.gte=2026
 | --------- | ------------------- | ----- |
 | `sqlite` | `DB_DATABASE` | dev default; `DB_SYNCHRONIZE=true` allowed in development/test |
 | `mysql` / `mariadb` | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | production |
-| `postgres` | same as above | production |
+| `postgres` | same as above, or `DATABASE_URL` | production; managed providers also need `DB_SSL=true` |
+
+### Cloud deployment (free tier)
+
+Recommended layout: **frontend on Vercel**, **API on Render** (free web service), **database on Neon** (free Postgres).
+
+1. **Database** — create a Neon project and copy the *pooled* connection string (`...neon.tech/dbname?sslmode=require`).
+2. **Schema + first admin** — run once from this repo, pointed at Neon:
+   ```bash
+   DATABASE_URL="postgres://…" DB_TYPE=postgres DB_SSL=true npm run db:push
+   DATABASE_URL="postgres://…" DB_TYPE=postgres DB_SSL=true ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run seed
+   ```
+   `db:push` creates every table from the entities; the deployed API runs with `DB_SYNCHRONIZE=false` and never mutates the schema.
+3. **API on Render** — `render.yaml` in this repo is a Blueprint: Render dashboard → *New + → Blueprint* → pick the repo → paste `DATABASE_URL` and `CORS_ORIGIN` (the exact Vercel URL of the frontend, no trailing slash) when prompted → Apply. A `GET /` health endpoint is provided for Render's checks.
+4. **Frontend on Vercel** — deploy `hr-frontend` with `VITE_API_BASE_URL=https://<render-service>.onrender.com`.
+
+Render's free plan sleeps after ~15 minutes of inactivity; the first request then takes ~30–60 s while the service wakes up.
 
 ### Schema
 

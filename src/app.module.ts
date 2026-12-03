@@ -6,6 +6,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 
 import { envValidationSchema } from '@/config/env.validation';
 import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
+import { AppController } from '@/app.controller';
 import { UsersModule } from '@/users/users.module';
 import { AuthModule } from '@/auth/auth.module';
 import { DepartmentsModule } from '@/departments/departments.module';
@@ -13,6 +14,7 @@ import { EmployeesModule } from '@/employees/employees.module';
 import { TimeEntriesModule } from '@/time-entries/time-entries.module';
 
 @Module({
+  controllers: [AppController],
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
@@ -37,17 +39,35 @@ import { TimeEntriesModule } from '@/time-entries/time-entries.module';
           );
         }
 
+        // Managed databases (Neon, Render Postgres) require TLS; other
+        // providers accept it too.
+        const ssl = configService.get<boolean>('DB_SSL')
+          ? { rejectUnauthorized: false }
+          : undefined;
+
         // Common options for every database type
         const common = {
           autoLoadEntities: true,
           synchronize,
           logging: configService.get<boolean>('DB_LOGGING'),
+          ...(ssl ? { ssl } : {}),
         };
 
         if (dbType === 'sqlite') {
           return {
             type: 'sqlite' as const,
             database: configService.get<string>('DB_DATABASE_FILE'),
+            ...common,
+          };
+        }
+
+        // Single connection string (managed providers), e.g. Neon's pooled
+        // URL. Only honoured for Postgres, where it is the common format.
+        const databaseUrl = configService.get<string>('DATABASE_URL');
+        if (dbType === 'postgres' && databaseUrl) {
+          return {
+            type: 'postgres' as const,
+            url: databaseUrl,
             ...common,
           };
         }

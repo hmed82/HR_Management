@@ -51,6 +51,12 @@ export const envValidationSchema = z
     DB_DATABASE_FILE: z.string().default('db.sqlite'),
     DB_SYNCHRONIZE: booleanWithDefault(false),
     DB_LOGGING: booleanWithDefault(false),
+    // TLS for server databases. Managed providers (Neon, Render Postgres)
+    // require it; set DB_SSL=true for them.
+    DB_SSL: booleanWithDefault(false),
+    // Single connection string (managed providers). When set together with
+    // DB_TYPE=postgres it replaces the individual DB_HOST/... variables.
+    DATABASE_URL: z.string().optional(),
 
     PORT: numberWithDefault(3000).pipe(z.number().min(0).max(65535)),
 
@@ -83,6 +89,9 @@ export const envValidationSchema = z
     }
 
     if (!(SERVER_DB_TYPES as readonly string[]).includes(env.DB_TYPE)) return;
+
+    // A full connection string replaces the individual DB_* credentials.
+    if (env.DB_TYPE === 'postgres' && env.DATABASE_URL) return;
 
     for (const key of ['DB_USERNAME', 'DB_PASSWORD', 'DB_NAME'] as const) {
       if (env[key] === undefined || env[key] === '') {
