@@ -1,38 +1,40 @@
 # Render Blueprint — deploys the HR API as a free web service.
-# In the Render dashboard: New + → Blueprint → select this repository → Apply.
-# You are prompted for the values marked `sync: false` (nothing is guessed).
+# Dashboard: New + → Blueprint → select this repository → Apply.
+# Only DATABASE_URL is prompted; everything else is fixed below.
 services:
   - type: web
     name: hr-management-api
     runtime: node
     plan: free
     region: virginia # same region family as the Neon database (aws us-east-1)
-    buildCommand: npm ci && npm run build
+    # Render sets NODE_ENV=production for the build, which makes `npm ci`
+    # skip devDependencies — but the build needs @nestjs/cli and @types/*.
+    buildCommand: npm ci --include=dev && npm run build
+    # Migrations are idempotent; they run before the app starts.
     startCommand: npm run migration:run && npm run start:prod
     healthCheckPath: /
-    autoDeploy: true
+    autoDeployTrigger: commit
     envVars:
       - key: NODE_VERSION
         value: 22.x
       - key: NODE_ENV
         value: production
-      # Database: any Postgres provider. Neon's free tier is the usual pick.
+      # Database: Neon Postgres (free tier).
       - key: DB_TYPE
         value: postgres
       - key: DB_SSL
         value: 'true'
+      - key: DB_SYNCHRONIZE
+        value: 'false'
       - key: DATABASE_URL
-        sync: false # paste the Neon pooled connection string here
+        sync: false # paste the Neon pooled connection string (bare, no quotes)
       # Auth
       - key: JWT_SECRET
         generateValue: true # random 64-char secret, generated on first apply
       - key: JWT_EXPIRES_IN
         value: 1h
-      # CORS: the exact Vercel URL of the frontend (no trailing slash)
+      # CORS: the exact Vercel URL of the frontend (no trailing slash).
+      # Note: Render appends a suffix to the onrender.com URL, e.g.
+      # https://hr-management-api-jkds.onrender.com — the frontend must use it.
       - key: CORS_ORIGIN
-        sync: false
-      # Only needed if you run `npm run seed` from the Render shell
-      - key: ADMIN_EMAIL
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
+        value: https://grh-rh.vercel.app
