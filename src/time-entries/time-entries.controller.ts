@@ -46,6 +46,7 @@ import { Roles } from '@/auth/decorators/roles.decorator';
 import { UserRole } from '@/users/enums/user-role.enum';
 import { Serialize } from '@/common/interceptors/serialize.interceptor';
 import { TimeEntryStatus } from '@/time-entries/enum/time-entry-status.enum';
+import { TimeEntryStatistics } from '@/time-entries/interfaces/time-entry-statistics.interface';
 import { ConfigService } from '@nestjs/config';
 
 @ApiTags('Time Entries')
@@ -93,8 +94,6 @@ export class TimeEntriesController {
   create(@Body() createDto: CreateTimeEntryDto): Promise<TimeEntry> {
     return this.timeEntriesService.create(createDto);
   }
-  // TODO:
-  // make the return into an interface to use here and in the service
   @ApiOperation({ summary: 'Get time entry statistics (Admin only)' })
   @ApiOkResponse({
     description: 'Statistics retrieved successfully',
@@ -119,7 +118,7 @@ export class TimeEntriesController {
   @ApiForbiddenResponse({ description: 'Admin access required' })
   @Roles(UserRole.ADMIN)
   @Get('stats/overview')
-  getStatistics() {
+  getStatistics(): Promise<TimeEntryStatistics> {
     return this.timeEntriesService.getStatistics();
   }
 
