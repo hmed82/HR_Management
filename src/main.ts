@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
+import { parseCorsOrigins } from './common/utils/cors.util';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -44,9 +45,10 @@ async function bootstrap() {
   );
 
   // Enable CORS from environment variables.
+  // CORS_ORIGIN accepts a single origin or a comma-separated allow-list.
   // Note: CORS_ORIGIN cannot be '*' when CORS_CREDENTIALS is true.
   app.enableCors({
-    origin: configService.get<string>('CORS_ORIGIN') ?? '*',
+    origin: parseCorsOrigins(configService.get<string>('CORS_ORIGIN')),
     methods: configService.get<string>('CORS_METHODS'),
     allowedHeaders: configService.get<string>('CORS_ALLOWED_HEADERS'),
     credentials: configService.get<boolean>('CORS_CREDENTIALS'),
